@@ -100,6 +100,45 @@ class HydroGroundCheckService:
             steps.append((f"[{did}] {title}：{lead}", did))
         return steps
 
+    def verify_sentence_against_clause(
+        self,
+        *,
+        sentence_text: str,
+        source_record: dict[str, Any],
+        sentence_index: int = 1,
+    ) -> SentenceVerification:
+        """Verify one draft checklist item sentence against a single authoritative clause record.
+
+        Used by the drill checklist arbiter to adjudicate each 核对事项 independently:
+        token coverage and numeric-parameter subset checks mirror the sentence-level gate in
+        ``verify_and_assemble`` so a deliverable item must be grounded in its cited edition.
+        """
+        did = str(source_record.get("directive_id", "")).strip()
+        src_full = f"{source_record.get('clause_title', '')} {source_record.get('clause_body', '')} {did}"
+        src_terms, src_nums = _extract_terms_and_numbers(src_full)
+        sent_terms, sent_nums = _extract_terms_and_numbers(sentence_text or "")
+
+        coverage = len(sent_terms & src_terms) / max(1, len(sent_terms))
+        numeric_ok = (not self.policy.require_numeric_consistency) or sent_nums.issubset(src_nums)
+        supported = coverage >= self.policy.min_sentence_token_coverage and numeric_ok
+
+        fail_reason = ""
+        if not numeric_ok:
+            fail_reason = "NUMERIC_PARAMETER_MISMATCH"
+        elif coverage < self.policy.min_sentence_token_coverage:
+            fail_reason = "INSUFFICIENT_SENTENCE_GROUNDING"
+
+        return SentenceVerification(
+            sentence_index=sentence_index,
+            sentence_text=sentence_text,
+            cited_directive_id=did or None,
+            token_coverage=coverage,
+            numeric_consistent=numeric_ok,
+            obsolete_or_denied_cited=False,
+            supported=supported,
+            failure_reason=fail_reason,
+        )
+
     def verify_and_assemble(
         self,
         *,

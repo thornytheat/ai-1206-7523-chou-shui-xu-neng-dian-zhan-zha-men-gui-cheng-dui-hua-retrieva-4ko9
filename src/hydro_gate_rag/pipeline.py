@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .gate_rev_resolver import GateRevResolverService
+from .drill_checklist_arbiter import DrillChecklistArbiterService, DrillChecklist
 from .hoist_cite_ledger import HoistCiteLedgerService
 from .hoist_dialog_lexer import DialogTurn, HoistDialogLexerService
 from .hydro_ground_check import GroundingPolicy, HydroGroundCheckService
@@ -102,6 +103,12 @@ class HydroGatePipeline:
             cite_ledger=self.cite_ledger,
         )
         self.eval_service = HydroRagEvalService()
+        self.drill_arbiter = DrillChecklistArbiterService(
+            acl_pruner=self.acl_pruner,
+            rev_resolver=self.rev_resolver,
+            ground_checker=self.ground_checker,
+            clearance_ranks=self.acl_policy_data.get("clearance_hierarchy"),
+        )
 
         self.edition_vault.seed_initial_directives(
             list(self.seed_data.get("directives", [])),
@@ -224,6 +231,54 @@ class HydroGatePipeline:
             acl_leak_detected=acl_leak,
             obsolete_leak_detected=obsolete_leak,
         )
+
+    def adjudicate_drill_checklist(
+        self,
+        *,
+        checklist: dict[str, Any] | DrillChecklist,
+        operator_id: str | None = None,
+        principal: OperatorPrincipal | None = None,
+        as_of_utc: str | int | None = None,
+        trace_id: str | None = None,
+        record_ledger: bool = True,
+        directives: list[dict[str, Any]] | None = None,
+    ):
+        """Adjudicate a 演练核对单 at its dispatch instant with per-item delivery rulings.
+
+        Uses the current WAL vault snapshot (including concurrent releases that became
+        effective before dispatch) unless an explicit ``directives`` corpus is supplied.
+        The returned result's ``to_dict()`` is the clearance-safe delivery view;
+        ``to_audit_dict()`` carries the privileged successor chain.
+        """
+        if principal is None:
+            if not operator_id:
+                raise ValueError("operator_id or principal must be provided for drill adjudication")
+            principal = self.get_principal(operator_id)
+
+        if directives is None:
+            snapshot = self.edition_vault.get_snapshot()
+            corpus = list(snapshot.directives)
+            config_hash = snapshot.config_hash
+            epoch_seq = snapshot.epoch_seq
+        else:
+            corpus = list(directives)
+            config_hash = ""
+            epoch_seq = 0
+
+        return self.drill_arbiter.adjudicate(
+            checklist=checklist,
+            principal=principal,
+            directives=corpus,
+            as_of_utc=as_of_utc,
+            config_hash=config_hash,
+            epoch_seq=epoch_seq,
+            trace_id=trace_id,
+            cite_ledger=self.cite_ledger if record_ledger else None,
+            record_ledger=record_ledger,
+        )
+
+    # Short-verb alias used by checklist-oriented callers.
+    adjudicate_checklist = adjudicate_drill_checklist
 
     def evaluate_dataset(self, dataset_path: str | Path) -> dict[str, Any]:
         payload = load_json_file(dataset_path)

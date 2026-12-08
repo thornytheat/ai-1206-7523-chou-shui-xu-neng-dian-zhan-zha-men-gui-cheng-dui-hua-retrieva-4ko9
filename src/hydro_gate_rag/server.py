@@ -28,6 +28,9 @@ ROUTE_MANIFEST: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/v1/clauses/retrieve", "summary": "BM25 + dense embedding RRF clause retrieval"},
     {"method": "POST", "path": "/api/v1/grounding/verify", "summary": "Helmholtz OOD gate and sentence-level citation grounding"},
     {"method": "POST", "path": "/api/v1/rag/ask", "summary": "End-to-end grounded switching checklist query"},
+    {"method": "POST", "path": "/api/v1/drill/adjudicate", "summary": "Send-time per-item drill checklist ruling with clearance redaction"},
+    {"method": "POST", "path": "/api/v1/drill/checklist", "summary": "Alias of /api/v1/drill/adjudicate"},
+    {"method": "POST", "path": "/api/v1/checklist/adjudicate", "summary": "Alias of /api/v1/drill/adjudicate"},
     {"method": "GET", "path": "/api/v1/vault/snapshot", "summary": "Inspect directive editions and WAL epoch"},
     {"method": "POST", "path": "/api/v1/vault/transition", "summary": "Publish, supersede, or revoke directive with optimistic lock"},
     {"method": "GET", "path": "/api/v1/ledger/entries", "summary": "List SHA-256 hash-chained citation ledger entries"},
@@ -216,6 +219,34 @@ class HydroRequestHandler(BaseHTTPRequestHandler):
                         scope_to_anchors=bool(body.get("scope_to_anchors", False)),
                     )
                     self._send_json(200, res.to_dict())
+                    return
+
+                if parsed.path in {
+                    "/api/v1/drill/adjudicate",
+                    "/api/v1/drill/checklist",
+                    "/api/v1/drill/verify",
+                    "/api/v1/checklist/adjudicate",
+                }:
+                    checklist = body.get("checklist")
+                    if not isinstance(checklist, dict):
+                        raise ValueError("checklist object is required")
+                    if isinstance(body.get("principal"), dict):
+                        principal = OperatorPrincipal.from_dict(body["principal"])
+                    elif isinstance(body.get("operator_id"), str) and body["operator_id"].strip():
+                        principal = pipe.get_principal(body["operator_id"])
+                    else:
+                        raise ValueError("operator_id or principal object is required")
+                    as_of = body.get("as_of_utc")
+                    directives = body.get("directives")
+                    if directives is not None and not isinstance(directives, list):
+                        raise ValueError("directives must be a list when provided")
+                    result = pipe.adjudicate_drill_checklist(
+                        checklist=checklist,
+                        principal=principal,
+                        as_of_utc=as_of,
+                        directives=directives,
+                    )
+                    self._send_json(200, result.to_dict())
                     return
 
                 if parsed.path == "/api/v1/vault/transition":

@@ -11,7 +11,7 @@ from typing import Any
 
 from .gate_rev_resolver import GateRevResolverService
 from .hoist_dialog_lexer import DialogTurn, HoistDialogLexerService
-from .pipeline import HydroGatePipeline, load_json_file, project_root_dir
+from .pipeline import HydroGatePipeline, PipelineResult, load_json_file, project_root_dir
 from .vault_wal_db import VersionConflictError
 
 
@@ -158,6 +158,188 @@ def run_degraded() -> dict[str, Any]:
         }
 
 
+def _drill_probe_projection(res: PipelineResult) -> dict[str, Any]:
+    """Project a pipeline.ask result to the clearance-relevant drill probe fields."""
+    return {
+        "as_of_utc": res.as_of_utc,
+        "decision_status": res.grounding["decision_status"],
+        "refusal_reason": res.grounding["refusal_reason"],
+        "cited_directive_ids": list(res.grounding["cited_directive_ids"]),
+        "grounded_step_ids": [step["directive_id"] for step in res.grounding["checklist_steps"]],
+        "retrieved_ids": [cand["directive_id"] for cand in res.retrieval["candidates"]],
+        "acl_leak_detected": res.acl_leak_detected,
+        "obsolete_leak_detected": res.obsolete_leak_detected,
+    }
+
+
+def run_drill_scenario(
+    scenario_path: str | Path | None = None,
+    *,
+    db_path: str | None = None,
+    include_audit: bool = False,
+) -> dict[str, Any]:
+    """Run the cross-clearance replacement drill and adjudicate the checklist item by item.
+
+    The scenario fixture drives the full timeline: publish the low-clearance old edition
+    and the not-yet-effective high-clearance successor, probe retrieval BEFORE and AFTER
+    the effective instant, then adjudicate the prepared checklist at its send instant
+    (after the concurrent release has taken effect).  The returned report's
+    ``adjudication`` block is the recipient-safe delivery payload; ``checks`` is the
+    executable drill verdict.
+    """
+    root = project_root_dir()
+    active_scenario = Path(scenario_path or root / "sample_data/drill_cross_class_checklist.json")
+    scenario = load_json_file(active_scenario)
+    expectations = scenario.get("expectations", {})
+    timeline = scenario["timeline"]
+    recipient_id = scenario.get("recipient_operator_id", "op_shift_lead_a")
+    old_id = expectations.get("old_edition_id", "DIR-DRILL-INT-701-V1")
+    new_secret_id = expectations.get("new_secret_edition_id", "DIR-DRILL-INT-701-V2")
+    stale_item_id = expectations.get("stale_item_id", "ITM-01-OLD-CROSS-CLASS")
+    deliverable_item_ids = list(expectations.get("deliverable_item_ids", []))
+
+    with tempfile.TemporaryDirectory(prefix="hydro_drill_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        active_db = db_path or str(tmp / "drill.sqlite3")
+        pipe = HydroGatePipeline(db_path=active_db)
+
+        # 1) Publish the cross-classification edition pair as concurrent releases.  The new
+        #    high-clearance edition carries a future effective_from relative to the pre probe.
+        release_summary: list[dict[str, Any]] = []
+        for edition in scenario.get("editions", []):
+            snap = pipe.edition_vault.get_snapshot()
+            receipt = pipe.edition_vault.publish_directive(
+                directive_payload=edition,
+                expected_version=snap.epoch_seq,
+                actor_id=scenario.get("publisher_actor", "op_chief_eng"),
+                reason="drill_cross_class_release",
+            )
+            release_summary.append(
+                {
+                    "directive_id": edition["directive_id"],
+                    "edition_no": int(edition.get("edition_no", 1)),
+                    "min_clearance": edition.get("min_clearance", ""),
+                    "effective_from": edition.get("effective_from"),
+                    "effective_until": edition.get("effective_until"),
+                    "new_epoch": receipt.new_epoch,
+                    "new_config_hash": receipt.new_config_hash,
+                }
+            )
+
+        principal = pipe.get_principal(recipient_id)
+
+        # 2) Retrieval probes on both sides of the high-clearance edition's effective instant.
+        probe_before = _drill_probe_projection(
+            pipe.ask(
+                operator_id=recipient_id,
+                query_utterance=scenario["probe_query"],
+                as_of_utc=timeline["pre_effect_utc"],
+            )
+        )
+        probe_after = _drill_probe_projection(
+            pipe.ask(
+                operator_id=recipient_id,
+                query_utterance=scenario["probe_query"],
+                as_of_utc=timeline["post_effect_utc"],
+            )
+        )
+
+        # 3) Adjudicate the checklist AT SEND TIME (concurrent release already effective).
+        #    A fresh trace id is generated per run so repeated runs against a persistent WAL
+        #    database never collide with the citation journal's UNIQUE trace_id.
+        adjudication = pipe.adjudicate_drill_checklist(
+            checklist=scenario["checklist"],
+            operator_id=recipient_id,
+        )
+        safe_dto = adjudication.to_dict()
+
+        # 4) Whole-delivery-package leak scan against every record denied to the recipient.
+        snap = pipe.edition_vault.get_snapshot()
+        acl_result = pipe.acl_pruner.prune_corpus(
+            principal,
+            snap.directives,
+            config_hash=snap.config_hash,
+        )
+        records_by_id = {str(d["directive_id"]): d for d in snap.directives}
+        protected_strings: list[str] = []
+        for deny in acl_result.denied_records:
+            record = records_by_id.get(deny.directive_id, {})
+            for key in ("directive_id", "clause_title", "clause_body"):
+                value = str(record.get(key, "")).strip()
+                if value:
+                    protected_strings.append(value)
+        protected_strings = sorted(set(protected_strings), key=len, reverse=True)
+
+        safe_blob = json.dumps(
+            {
+                "probe_before_effect": probe_before,
+                "probe_after_effect": probe_after,
+                "adjudication": safe_dto,
+            },
+            ensure_ascii=False,
+        )
+        disclosure_hits = [
+            {"protected": secret}
+            for secret in protected_strings
+            if secret and secret in safe_blob
+        ]
+
+        chain_report = pipe.cite_ledger.verify_chain()
+        ledger_entry = safe_dto.get("ledger_entry") or {}
+        adj_by_item = {item["item_id"]: item for item in safe_dto["items"]}
+        delivered_ids = [item["item_id"] for item in safe_dto["items"] if item["verdict"] == "DELIVERABLE"]
+        stale_ruling = adj_by_item.get(stale_item_id, {})
+
+        all_before_ids = set(probe_before["cited_directive_ids"] + probe_before["grounded_step_ids"] + probe_before["retrieved_ids"])
+        all_after_ids = set(probe_after["cited_directive_ids"] + probe_after["grounded_step_ids"] + probe_after["retrieved_ids"])
+
+        checks = {
+            "old_edition_queryable_before_new_effective": old_id in all_before_ids,
+            "old_edition_not_hit_after_new_effective": old_id not in all_after_ids,
+            "new_secret_edition_never_returned_to_recipient": new_secret_id not in all_before_ids | all_after_ids,
+            "stale_checklist_item_rejected_at_send": (
+                stale_ruling.get("verdict") == "REJECTED"
+                and stale_ruling.get("reason_code") == "DRILL_CITATION_NOT_EFFECTIVE_AT_SEND"
+            ),
+            "sufficient_items_delivered_individually": all(iid in delivered_ids for iid in deliverable_item_ids),
+            "form_ruling_is_partial_delivery": safe_dto["overall_decision"] == expectations.get(
+                "overall_decision", "PARTIALLY_DELIVERED"
+            ),
+            "ledger_cites_only_deliverable_basis": old_id not in (ledger_entry.get("cited_directives") or []),
+            "ledger_blocks_just_invalidated_edition": old_id in (ledger_entry.get("blocked_directives") or []),
+            "ledger_hash_chain_valid": chain_report.valid,
+            "safe_delivery_package_has_no_classified_disclosure": not disclosure_hits
+            and bool(safe_dto["redaction"]["leak_scan_clean"]),
+            "acl_leak_flags_clear": not probe_before["acl_leak_detected"] and not probe_after["acl_leak_detected"],
+            "obsolete_leak_flags_clear": not probe_before["obsolete_leak_detected"] and not probe_after["obsolete_leak_detected"],
+        }
+        checks["all_passed"] = all(checks.values())
+
+        report: dict[str, Any] = {
+            "mode": "drill",
+            "scenario_id": scenario["scenario_id"],
+            "title": scenario.get("title"),
+            "scenario_path": str(active_scenario),
+            "status": "DRILL_VERIFIED" if checks["all_passed"] else "DRILL_CHECK_FAILED",
+            "recipient_operator_id": recipient_id,
+            "recipient_clearance": principal.clearance_level,
+            "timeline": timeline,
+            "release_summary": release_summary,
+            "probe_before_effect": probe_before,
+            "probe_after_effect": probe_after,
+            "adjudication": safe_dto,
+            "leak_scan": {
+                "protected_string_count": len(protected_strings),
+                "disclosure_hits": disclosure_hits,
+            },
+            "ledger_chain": chain_report.to_dict(),
+            "checks": checks,
+        }
+        if include_audit:
+            report["adjudication_audit"] = adjudication.to_audit_dict()["audit_view"]
+        return report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hydro_gate_rag.cli",
@@ -170,6 +352,23 @@ def build_parser() -> argparse.ArgumentParser:
     demo_p.add_argument("--export-path", default=None)
 
     sub.add_parser("degraded", help="Run dirty-input, blocked-DB fallback, cycle, ACL, and OOD checks")
+
+    drill_p = sub.add_parser(
+        "drill",
+        aliases=["drill-check", "drill-verify", "checklist"],
+        help="Run cross-classification replacement drill and adjudicate checklist items at send time",
+    )
+    drill_p.add_argument(
+        "--scenario",
+        default=str(project_root_dir() / "sample_data/drill_cross_class_checklist.json"),
+        help="Drill scenario JSON (editions, timeline, checklist)",
+    )
+    drill_p.add_argument("--db-path", default=None)
+    drill_p.add_argument(
+        "--include-audit",
+        action="store_true",
+        help="Include privileged audit view with successor identifiers in the report",
+    )
 
     ask_p = sub.add_parser("ask", help="Run multi-turn gate procedure RAG query")
     ask_p.add_argument("--operator-id", required=True)
@@ -203,6 +402,14 @@ def main(argv: list[str] | None = None) -> int:
             output = run_demo(db_path=args.db_path, export_path=args.export_path)
         elif args.command == "degraded":
             output = run_degraded()
+        elif args.command in {"drill", "drill-check", "drill-verify", "checklist"}:
+            output = run_drill_scenario(
+                args.scenario,
+                db_path=args.db_path,
+                include_audit=args.include_audit,
+            )
+            print(json.dumps(output, ensure_ascii=False, indent=2))
+            return 0 if output["checks"]["all_passed"] else 1
         elif args.command == "ask":
             history = json.loads(args.history_json)
             pipe = HydroGatePipeline(db_path=args.db_path)

@@ -197,10 +197,25 @@ class GateRevResolverService:
         adj, cycle_paths, broken_edges, cycle_quarantined = self._detect_and_break_cycles(node_map)
         topo_order = self._topological_order(list(node_map.keys()), adj)
 
-        # Any directive referenced as superseded by a valid active directive is implicitly superseded
+        # Pre-parse every half-open validity window once. Supersession is TIME-GATED: an
+        # ACTIVE new edition whose own window has not started at as_of must not retroactively
+        # mark the old edition as superseded (cross-clearance handover: the low-clearance old
+        # edition stays queryable until the high-clearance replacement actually takes effect).
+        def _window_covers_as_of(node: DirectiveRevisionNode) -> bool:
+            try:
+                start_epoch = parse_utc_epoch_seconds(node.effective_from)
+                end_epoch = parse_utc_epoch_seconds(node.effective_until) if node.effective_until else None
+            except ValueError:
+                return False
+            if end_epoch is not None and end_epoch <= start_epoch:
+                return False
+            return as_of_epoch >= start_epoch and (end_epoch is None or as_of_epoch < end_epoch)
+
+        # Any directive referenced as superseded by an ACTIVE, cycle-free edition whose own
+        # half-open window is effective at as_of is implicitly superseded at that instant.
         explicitly_superseded_by: dict[str, str] = {}
         for did, node in node_map.items():
-            if node.status == "ACTIVE" and did not in cycle_quarantined:
+            if node.status == "ACTIVE" and did not in cycle_quarantined and _window_covers_as_of(node):
                 for sup_id in node.supersedes_ids:
                     explicitly_superseded_by.setdefault(sup_id, did)
 

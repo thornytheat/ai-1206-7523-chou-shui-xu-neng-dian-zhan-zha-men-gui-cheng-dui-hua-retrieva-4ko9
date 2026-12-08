@@ -18,6 +18,7 @@
 | `pumped_edition_vault` | WAL `BEGIN IMMEDIATE` 乐观锁发版/作废与缓存失效 | `POST /api/v1/vault/transition` / `CLI edition` | `src/hydro_gate_rag/pumped_edition_vault/service.py` | `tests/test_pumped_edition_vault.py` |
 | `hoist_cite_ledger` | SHA-256 哈希链台账校验与原子 JSON 导出 | `GET /api/v1/ledger/entries` / `POST /api/v1/ledger/export` | `src/hydro_gate_rag/hoist_cite_ledger/service.py` | `tests/test_hoist_cite_ledger.py` |
 | `hydro_rag_eval` | 离线 Recall@k/NDCG@k/MRR 与空分桶安全评测 | `POST /api/v1/eval/run` / `CLI eval` | `src/hydro_gate_rag/hydro_rag_eval/service.py` | `tests/test_hydro_rag_eval.py` |
+| `drill_checklist_arbiter` | 演练核对单送出时刻逐事项裁定、并发换版失效拦截、分项交付与跨密级后继版本脱敏 | `POST /api/v1/drill/adjudicate`（别名 `/api/v1/drill/checklist`、`/api/v1/checklist/adjudicate`）/ `CLI drill` | `src/hydro_gate_rag/drill_checklist_arbiter/service.py`（兼容入口 `drill_checklist.py`） | `tests/test_drill_checklist_arbiter.py` |
 
 ## 3. 关键边界条件与防错设计
 
@@ -31,12 +32,14 @@
 | 含 BOM、零宽字符、全角数字与 Emoji 的多轮输入 | 字符及 UTF-8 字节偏移错位导致实体高亮失效 | 逐字符记录原串字符与字节累加偏移表，NFKC 展开同步继承原始范围 | `src/hydro_gate_rag/hoist_dialog_lexer/service.py` | `tests/test_hoist_dialog_lexer.py::TestHoistDialogLexer::test_nfkc_bom_emoji_exact_char_and_byte_offsets` |
 | 稀疏 BM25 与稠密余弦分值量纲相差数个数量级 | 线性加权导致单一通道垄断排序结果 | 采用基于纯秩次的 RRF 公式融合两路结果，保证任意正倍数缩放不改变融合序 | `src/hydro_gate_rag/sluice_clause_fuser/service.py` | `tests/test_sluice_clause_fuser.py::TestSluiceClauseFuser::test_rrf_scale_invariance_across_extreme_channel_scaling` |
 | 发版或撤销规程后下游缓存未同步失效 | 旧规程或旧权限摘要继续被命中 | 版本库变更 `config_hash` 后立即清理 `plant_acl_pruner`、`gate_rev_resolver` 与 `hoist_cite_ledger` 缓存 | `src/hydro_gate_rag/pumped_edition_vault/service.py` | `tests/test_pumped_edition_vault.py::TestPumpedEditionVault::test_transition_updates_config_hash_and_invalidates_caches` |
+| 跨密级换版：高密级新版未生效即已挂 `supersedes`，或并发发版赶在核对单送出前生效 | 旧版被提前判废导致生效前不可查；送出时仍采信刚失效条文；整单退回耽误交接；低密级拒答泄露新版编号/正文 | 修订仲裁的替代关系按新版自身半开窗做**时间门控**；核对单以 `send_at_utc` 为时钟对当前快照逐事项重跑 ACL+仲裁+溯源，失效事项拒裁并入台账 `blocked`，有效事项独立交付（`PARTIALLY_DELIVERED`）；安全 DTO 与拒答模板不含未授权后继 id/标题/正文，散文字段做受保护串扫描 | `src/hydro_gate_rag/gate_rev_resolver/service.py`、`src/hydro_gate_rag/drill_checklist_arbiter/service.py` | `tests/test_drill_checklist_arbiter.py::TestTimeGatedCrossClassSupersession` / `TestDrillChecklistArbiter` / `TestDrillHttpRoute` |
 
 ## 4. 核心一致性与工程不变式
 
 - **前置裁剪零泄露**：未授权厂房、机组或缺失工作票的条文在 `plant_acl_pruner` 阶段即被移出，`sluice_clause_fuser` 的 IDF 统计与排序队列绝不接触越权文档。
 - **版本号单调与缓存同步**：`vault_state.epoch_seq` 随每次提交严格递增 1，任意状态迁移生成的 `config_hash` 与三个下游缓存键保持强一致。
 - **哈希链与原子导出**：台账记录满足 `prev_hash[k] == entry_hash[k-1]`，JSON 导出通过同目录临时文件 `fsync + os.replace` 完成，不残留半写入文件。
+- **演练裁定的时钟与分项不变式**：核对单裁定只认 `send_at_utc` 时刻的当前 vault 快照与缓存失效后的解析结果；任一被拒事项的引用不得出现在该次台账 `cited_directives` 中；同一单的可交付事项不被兄弟事项连坐；低密级接收人的 `to_dict()` 交付视图及其 `refusal_basis` 对任何 ACL 拒绝记录的 `directive_id/clause_title/clause_body` 零包含（`RedactionReport.leak_scan_clean` 必须为真），后继版本链仅进入 `to_audit_dict()` 或向通过 ACL 的 L4 接收人披露。
 
 ## 5. 当前范围与运行边界
 
