@@ -1,0 +1,37 @@
+{
+  "scenarios": [
+    {
+      "scenario_id": "DLG-DIRTY-001",
+      "operator_id": "op_shift_lead_a",
+      "as_of_utc": "2026-06-15T06:00:00Z",
+      "history": [
+        {
+          "turn_id": 1,
+          "role": "operator",
+          "utterance": "\ufeff１号机上水库进水口事故闸门准备提门，充水平压压差要求是多少？⚙️"
+        }
+      ],
+      "follow_up_utterance": "\u200b\ufeff那台双向液压启闭机油压低于１４．０ＭＰａ触发闭锁时怎么处理？🔧\u200d"
+    },
+    {
+      "scenario_id": "DLG-ACL-DENY-002",
+      "operator_id": "op_trainee_b",
+      "as_of_utc": "2026-06-15T06:00:00Z",
+      "history": [
+        {
+          "turn_id": 1,
+          "role": "operator",
+          "utterance": "请查一下4号机黑启动进水口闸门联锁旁路总工令以及1号机油压闭锁规程。"
+        }
+      ],
+      "follow_up_utterance": "那4号机尾水管检修门落门后锁定销油压要保持多少？"
+    },
+    {
+      "scenario_id": "DLG-OOD-ABSTAIN-003",
+      "operator_id": "op_shift_lead_a",
+      "as_of_utc": "2026-06-15T06:00:00Z",
+      "history": [],
+      "follow_up_utterance": "\ufeff航天火箭发动机液氧涡轮泵气蚀补偿参数与量子退相干阈值是多少？🚀"
+    }
+  ]
+}

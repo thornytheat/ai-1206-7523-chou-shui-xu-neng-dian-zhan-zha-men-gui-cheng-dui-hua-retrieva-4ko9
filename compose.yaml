@@ -1,0 +1,16 @@
+services:
+  hydro-gate-rag:
+    build: .
+    container_name: hydro_gate_rag
+    environment:
+      HYDRO_RAG_HOST: "0.0.0.0"
+      HYDRO_RAG_PORT: "8000"
+      HYDRO_RAG_DB_PATH: "/tmp/hydro_gate_rag.sqlite3"
+      HYDRO_RAG_EXPORT_DIR: "/tmp/hydro_gate_exports"
+    ports:
+      - "20023:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

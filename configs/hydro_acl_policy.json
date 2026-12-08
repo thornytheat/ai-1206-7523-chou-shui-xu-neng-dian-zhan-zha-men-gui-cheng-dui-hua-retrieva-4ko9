@@ -1,0 +1,55 @@
+{
+  "policy_version": "2026.12.01",
+  "station_code": "PSH-EAST-4X300MW",
+  "clearance_hierarchy": {
+    "L1_TRAINEE": 1,
+    "L2_OPERATOR": 2,
+    "L3_SHIFT_LEAD": 3,
+    "L4_CHIEF_ENG": 4
+  },
+  "powerhouse_zones": [
+    "UPPER_INTAKE",
+    "UNDERGROUND_PH_A",
+    "UNDERGROUND_PH_B",
+    "LOWER_TAILRACE",
+    "GIS_SWITCHYARD"
+  ],
+  "operators": {
+    "op_shift_lead_a": {
+      "operator_id": "op_shift_lead_a",
+      "display_name": "张值长（地下厂房A值）",
+      "clearance_level": "L3_SHIFT_LEAD",
+      "allowed_zones": ["UPPER_INTAKE", "UNDERGROUND_PH_A", "LOWER_TAILRACE"],
+      "allowed_units": ["UNIT-1", "UNIT-2"],
+      "active_permits": ["PTW-HYD-101", "PTW-INTAKE-02"],
+      "deny_tags": []
+    },
+    "op_trainee_b": {
+      "operator_id": "op_trainee_b",
+      "display_name": "李副值（B组见习）",
+      "clearance_level": "L1_TRAINEE",
+      "allowed_zones": ["LOWER_TAILRACE"],
+      "allowed_units": ["UNIT-3"],
+      "active_permits": [],
+      "deny_tags": ["EMERGENCY_DROP", "ISOLATION_OVERRIDE"]
+    },
+    "op_chief_eng": {
+      "operator_id": "op_chief_eng",
+      "display_name": "王总工（全站）",
+      "clearance_level": "L4_CHIEF_ENG",
+      "allowed_zones": ["UPPER_INTAKE", "UNDERGROUND_PH_A", "UNDERGROUND_PH_B", "LOWER_TAILRACE", "GIS_SWITCHYARD"],
+      "allowed_units": ["UNIT-1", "UNIT-2", "UNIT-3", "UNIT-4"],
+      "active_permits": ["PTW-HYD-101", "PTW-INTAKE-02", "PTW-TAIL-09", "PTW-OVERRIDE-99"],
+      "deny_tags": []
+    },
+    "op_unit4_maint": {
+      "operator_id": "op_unit4_maint",
+      "display_name": "赵专工（4号机检修）",
+      "clearance_level": "L2_OPERATOR",
+      "allowed_zones": ["UNDERGROUND_PH_B", "LOWER_TAILRACE"],
+      "allowed_units": ["UNIT-4"],
+      "active_permits": ["PTW-TAIL-09"],
+      "deny_tags": ["EMERGENCY_DROP"]
+    }
+  }
+}

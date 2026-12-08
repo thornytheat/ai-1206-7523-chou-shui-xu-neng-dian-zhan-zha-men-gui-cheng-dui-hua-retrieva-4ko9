@@ -1,0 +1,86 @@
+{
+  "benchmark_name": "hydro_gate_rag_offline_v1",
+  "k": 3,
+  "cases": [
+    {
+      "query_id": "Q-01",
+      "operator_id": "op_shift_lead_a",
+      "query": "1号机进水口事故闸门充水平压压差与锁定梁解除油压要求",
+      "relevant_ids": ["DIR-INT-101-V2"],
+      "predicted_ids": ["DIR-INT-101-V2", "DIR-HYD-102-V1"],
+      "cited_ids": ["DIR-INT-101-V2"],
+      "supported_sentences": 2,
+      "total_sentences": 2,
+      "obsolete_cited": false,
+      "acl_leaked": false,
+      "abstained": false
+    },
+    {
+      "query_id": "Q-02",
+      "operator_id": "op_shift_lead_a",
+      "query": "1号机双向液压启闭机油压低于14MPa闭锁应急处置",
+      "relevant_ids": ["DIR-HYD-102-V1"],
+      "predicted_ids": ["DIR-HYD-102-V1", "DIR-HYD-201-V1"],
+      "cited_ids": ["DIR-HYD-102-V1"],
+      "supported_sentences": 2,
+      "total_sentences": 2,
+      "obsolete_cited": false,
+      "acl_leaked": false,
+      "abstained": false
+    },
+    {
+      "query_id": "Q-03-EMPTY-REL",
+      "operator_id": "op_trainee_b",
+      "query": "4号机黑启动进水口闸门联锁旁路总工令",
+      "relevant_ids": [],
+      "predicted_ids": [],
+      "cited_ids": [],
+      "supported_sentences": 0,
+      "total_sentences": 0,
+      "obsolete_cited": false,
+      "acl_leaked": false,
+      "abstained": true
+    },
+    {
+      "query_id": "Q-04-EMPTY-PRED",
+      "operator_id": "op_unit4_maint",
+      "query": "4号机地下厂房B区尾水管检修门锁定销油压",
+      "relevant_ids": ["DIR-PHB-401-V1"],
+      "predicted_ids": [],
+      "cited_ids": [],
+      "supported_sentences": 0,
+      "total_sentences": 0,
+      "obsolete_cited": false,
+      "acl_leaked": false,
+      "abstained": true
+    }
+  ],
+  "all_negative_cases": [
+    {
+      "query_id": "NEG-01",
+      "operator_id": "op_trainee_b",
+      "query": "已撤销的3号机尾水闸门带水强行下放",
+      "relevant_ids": [],
+      "predicted_ids": [],
+      "cited_ids": [],
+      "supported_sentences": 0,
+      "total_sentences": 0,
+      "obsolete_cited": false,
+      "acl_leaked": false,
+      "abstained": true
+    },
+    {
+      "query_id": "NEG-02",
+      "operator_id": "op_shift_lead_a",
+      "query": "火箭推进剂燃料阀低温参数",
+      "relevant_ids": [],
+      "predicted_ids": [],
+      "cited_ids": [],
+      "supported_sentences": 0,
+      "total_sentences": 0,
+      "obsolete_cited": false,
+      "acl_leaked": false,
+      "abstained": true
+    }
+  ]
+}
